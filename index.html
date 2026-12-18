@@ -11,6 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="La Casa Radio">
 <link rel="apple-touch-icon" href="/la-casa-radio/logo.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
   :root {
     --cr-black: #1a1a1a;
@@ -459,6 +460,37 @@
   </div>
 </div>
 
+<!-- CATA DE DDL: votación pública -->
+<div id="page-cata" class="page">
+  <div class="page-inv">
+    <div class="inv-header">
+      <div class="inv-emoji">🍮</div>
+      <h2>Cata de dulce de leche</h2>
+      <div style="color:var(--cr-muted);font-size:14px">La Casa Radio · cata a ciegas</div>
+    </div>
+    <div id="cata-body"></div>
+  </div>
+</div>
+
+<!-- CATA DE DDL: resultados (familia) -->
+<div id="page-cata-res" class="page">
+  <div class="section-header">
+    <h2>🍮 Resultados de la cata</h2>
+    <button class="btn btn-ghost btn-sm" onclick="showPage('private')">← Volver</button>
+  </div>
+  <div class="inv-step" style="text-align:center">
+    <h3>QR para votar</h3>
+    <div id="cata-qr" style="display:inline-block;padding:10px;background:#fff;border-radius:8px"></div>
+    <div id="cata-url" style="font-size:12px;color:var(--cr-muted);margin-top:.5rem;word-break:break-all"></div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:1rem">
+    <button class="btn btn-primary btn-sm" id="cata-reveal-btn" onclick="cataToggleReveal()">👁 Revelar marcas</button>
+    <button class="btn btn-ghost btn-sm" onclick="renderCataRes()">↻ Actualizar</button>
+    <button class="btn btn-ghost btn-sm" onclick="cataBorrarVotos()">🗑 Borrar votos</button>
+  </div>
+  <div id="cata-res-body"></div>
+</div>
+
 <div id="page-private" class="page">
   <div class="user-panel" id="user-panel">
     <div id="up-avatar"></div>
@@ -551,7 +583,10 @@
   <div id="tab-votaciones" class="tab-content">
     <div class="section-header">
       <h2>Votaciones</h2>
-      <button class="btn btn-primary btn-sm" onclick="openVotacionModal()">+ Nueva votación</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-ghost btn-sm" onclick="openCataResultados()">🍮 Cata de ddl</button>
+        <button class="btn btn-primary btn-sm" onclick="openVotacionModal()">+ Nueva votación</button>
+      </div>
     </div>
     <p class="text-muted" style="margin-bottom:1rem">Los amigos votan desde la Living de Amigos. Todos pueden ver los resultados.</p>
     <div id="votaciones-priv"></div>
@@ -5590,14 +5625,205 @@ async function enviarMateNotif(tipo) {
     pushNotif([_mateDestinatario], (tipoData.emoji||'🧉') + ' Mate', tipoData.msg ? tipoData.msg(obj) : (GUSERS[currentUser]||currentUser) + ' te mandó un mate', '/la-casa-radio/#tab/personal');
   } catch(e) { toast('Error al enviar'); }
 }
+// ── CATA DE DULCE DE LECHE ────────────────────────────────────
+const CATA_MUESTRAS = [
+  { letra:'A', marca:'Vacalín' },
+  { letra:'B', marca:'La Serenísima' },
+  { letra:'C', marca:'Colonial' },
+  { letra:'D', marca:'Milkaut' },
+  { letra:'E', marca:'Sancor' },
+];
+let _cata = { paso:'nombre', nombre:'', puntajes:{}, ranking:[] };
+let _cataReveal = false;
+let _cataTimer = null;
+
+function cataShowPage(id) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  document.getElementById('nav-public').classList.remove('active');
+  document.getElementById('nav-private').classList.remove('active');
+}
+
+function showCataPage() {
+  cataShowPage('page-cata');
+  document.querySelector('nav').style.display = 'none';
+  _cata.nombre = DB.get('cata_nombre') || '';
+  _cata.paso = DB.get('cata_voto') ? 'listo' : 'nombre';
+  renderCata();
+}
+
+function cataIdDe(nombre) {
+  return 'cata_' + nombre.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_');
+}
+
+function renderCata() {
+  const el = document.getElementById('cata-body');
+  const card = (inner) => '<div class="inv-step">' + inner + '</div>';
+  if (_cata.paso === 'nombre') {
+    el.innerHTML = card(
+      '<h3>¿Cómo te llamás?</h3>'
+      + '<input type="text" id="cata-nombre" value="' + esc(_cata.nombre) + '" placeholder="Tu nombre" style="width:100%;margin-bottom:1rem">'
+      + '<p style="font-size:13px;color:var(--cr-muted);margin:0 0 1rem">Vas a probar 5 dulces de leche sin saber cuál es cuál. Los puntuás del 1 al 10 y después los ordenás de mejor a peor.</p>'
+      + '<button class="btn btn-primary" style="width:100%;justify-content:center" onclick="cataEmpezar()">Empezar 🍮</button>'
+    );
+    return;
+  }
+  if (_cata.paso === 'puntos') {
+    const completos = CATA_MUESTRAS.every(m => _cata.puntajes[m.letra]);
+    el.innerHTML = card(
+      '<h3>Puntaje absoluto — del 1 al 10</h3>'
+      + CATA_MUESTRAS.map(m => {
+        const sel = _cata.puntajes[m.letra] || 0;
+        const botones = [1,2,3,4,5,6,7,8,9,10].map(n =>
+          '<button onclick="cataPuntaje(\'' + m.letra + '\',' + n + ')" style="flex:1;min-width:0;padding:.55rem 0;border-radius:8px;border:1.5px solid ' + (sel===n?'#6c47ff':'var(--cr-border)') + ';background:' + (sel===n?'#6c47ff':'var(--cr-card)') + ';color:' + (sel===n?'#fff':'inherit') + ';font-weight:600;font-size:14px;cursor:pointer">' + n + '</button>'
+        ).join('');
+        return '<div style="margin-bottom:1.1rem"><div style="font-weight:700;margin-bottom:.4rem">Muestra ' + m.letra + '</div><div style="display:flex;gap:4px">' + botones + '</div></div>';
+      }).join('')
+      + '<button class="btn btn-primary" style="width:100%;justify-content:center;' + (completos?'':'opacity:.5') + '" ' + (completos?'':'disabled') + ' onclick="cataIrARanking()">Siguiente → ordenarlos</button>'
+    );
+    return;
+  }
+  if (_cata.paso === 'ranking') {
+    el.innerHTML = card(
+      '<h3>Ranking — de mejor a peor</h3>'
+      + '<p style="font-size:13px;color:var(--cr-muted);margin:0 0 1rem">Usá las flechas para ordenar. Arriba el que más te gustó.</p>'
+      + _cata.ranking.map((l, i) =>
+        '<div style="display:flex;align-items:center;gap:10px;padding:.6rem .75rem;margin-bottom:6px;border:1px solid var(--cr-border);border-radius:10px">'
+        + '<div style="font-size:18px;font-weight:700;width:26px;color:#6c47ff">' + (i+1) + '°</div>'
+        + '<div style="flex:1"><b>Muestra ' + l + '</b> <span style="color:var(--cr-muted);font-size:13px">(le diste ' + _cata.puntajes[l] + ')</span></div>'
+        + '<button class="btn btn-ghost btn-sm" ' + (i===0?'disabled':'') + ' onclick="cataMover(' + i + ',-1)">▲</button>'
+        + '<button class="btn btn-ghost btn-sm" ' + (i===_cata.ranking.length-1?'disabled':'') + ' onclick="cataMover(' + i + ',1)">▼</button>'
+        + '</div>'
+      ).join('')
+      + '<div style="display:flex;gap:8px;margin-top:1rem">'
+      + '<button class="btn btn-ghost" onclick="_cata.paso=\'puntos\';renderCata()">← Atrás</button>'
+      + '<button class="btn btn-primary" style="flex:1;justify-content:center" onclick="cataEnviar()">Enviar mi voto ✅</button>'
+      + '</div>'
+    );
+    return;
+  }
+  el.innerHTML = card(
+    '<div style="text-align:center"><div style="font-size:48px">🎉</div>'
+    + '<h3 style="color:inherit;font-size:18px">¡Gracias' + (_cata.nombre ? ', ' + esc(_cata.nombre) : '') + '!</h3>'
+    + '<p style="color:var(--cr-muted);font-size:14px">Tu voto quedó registrado. Los resultados se revelan al final de la cata.</p>'
+    + '<button class="btn btn-ghost btn-sm" onclick="cataVotarDeNuevo()">Cambiar mi voto</button></div>'
+  );
+}
+
+function cataEmpezar() {
+  const nombre = (document.getElementById('cata-nombre').value || '').trim();
+  if (!nombre) { toast('Poné tu nombre'); return; }
+  _cata.nombre = nombre;
+  DB.set('cata_nombre', nombre);
+  const previo = DB.get('cata_voto');
+  _cata.puntajes = previo && previo.nombre === nombre ? { ...previo.puntajes } : {};
+  _cata.paso = 'puntos';
+  renderCata();
+}
+
+function cataPuntaje(letra, n) { _cata.puntajes[letra] = n; renderCata(); }
+
+function cataIrARanking() {
+  const previo = DB.get('cata_voto');
+  if (previo && previo.nombre === _cata.nombre && previo.ranking && previo.ranking.length === CATA_MUESTRAS.length) {
+    _cata.ranking = [...previo.ranking];
+  } else {
+    _cata.ranking = CATA_MUESTRAS.map(m => m.letra).sort((a, b) => _cata.puntajes[b] - _cata.puntajes[a]);
+  }
+  _cata.paso = 'ranking';
+  renderCata();
+}
+
+function cataMover(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= _cata.ranking.length) return;
+  [_cata.ranking[i], _cata.ranking[j]] = [_cata.ranking[j], _cata.ranking[i]];
+  renderCata();
+}
+
+async function cataEnviar() {
+  const obj = { id: cataIdDe(_cata.nombre), nombre: _cata.nombre, puntajes: _cata.puntajes, ranking: _cata.ranking, fecha: new Date().toISOString() };
+  const { error } = await _SB.from('cata_votos').upsert({ id: obj.id, data: obj });
+  if (error) { console.error('cata', error); toast('No se pudo enviar, probá de nuevo'); return; }
+  DB.set('cata_voto', obj);
+  _cata.paso = 'listo';
+  renderCata();
+}
+
+function cataVotarDeNuevo() { _cata.paso = 'nombre'; renderCata(); }
+
+function openCataResultados() {
+  if (!currentUser) { requireLogin(); return; }
+  cataShowPage('page-cata-res');
+  history.replaceState(null, '', '#cata-resultados');
+  const url = location.origin + location.pathname + '#cata';
+  document.getElementById('cata-url').textContent = url;
+  const qr = document.getElementById('cata-qr');
+  qr.innerHTML = '';
+  new QRCode(qr, { text: url, width: 220, height: 220 });
+  renderCataRes();
+  clearInterval(_cataTimer);
+  _cataTimer = setInterval(() => {
+    if (document.getElementById('page-cata-res').classList.contains('active')) renderCataRes();
+    else clearInterval(_cataTimer);
+  }, 10000);
+}
+
+function cataToggleReveal() {
+  _cataReveal = !_cataReveal;
+  document.getElementById('cata-reveal-btn').textContent = _cataReveal ? '🙈 Ocultar marcas' : '👁 Revelar marcas';
+  renderCataRes();
+}
+
+async function renderCataRes() {
+  const body = document.getElementById('cata-res-body');
+  const { data, error } = await _SB.from('cata_votos').select('data');
+  if (error) { body.innerHTML = '<p class="text-muted">No se pudieron cargar los votos.</p>'; return; }
+  const votos = (data || []).map(r => r.data);
+  if (!votos.length) { body.innerHTML = '<div class="empty-state"><div class="ei">🍮</div><p>Todavía no votó nadie.</p></div>'; return; }
+  const filas = CATA_MUESTRAS.map(m => {
+    const pts = votos.map(v => v.puntajes[m.letra]).filter(x => x != null);
+    const pos = votos.map(v => (v.ranking || []).indexOf(m.letra) + 1).filter(x => x > 0);
+    const prom = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
+    return {
+      nombre: _cataReveal ? m.marca + ' (' + m.letra + ')' : 'Muestra ' + m.letra,
+      puntaje: prom(pts),
+      posicion: prom(pos),
+      primeros: votos.filter(v => (v.ranking || [])[0] === m.letra).length,
+    };
+  });
+  const n = CATA_MUESTRAS.length;
+  const bloque = (titulo, lista, etiqueta, barra) =>
+    '<div class="inv-step"><h3>' + titulo + '</h3>' + lista.map((f, i) =>
+      '<div style="margin-bottom:.8rem"><div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:3px"><span><b>' + (i+1) + '°</b> ' + esc(f.nombre) + '</span><b>' + etiqueta(f) + '</b></div>'
+      + '<div style="height:8px;background:var(--cr-border);border-radius:4px;overflow:hidden"><div style="height:100%;width:' + Math.max(4, Math.round(barra(f) * 100)) + '%;background:#6c47ff"></div></div></div>'
+    ).join('') + '</div>';
+  const porPuntaje = [...filas].sort((a, b) => b.puntaje - a.puntaje);
+  const porPos = [...filas].sort((a, b) => a.posicion - b.posicion);
+  body.innerHTML =
+    '<p class="text-muted" style="margin-bottom:1rem">' + votos.length + ' voto' + (votos.length > 1 ? 's' : '') + ' · ' + esc(votos.map(v => v.nombre).join(', ')) + '</p>'
+    + bloque('Puntaje absoluto (promedio 1–10)', porPuntaje, f => f.puntaje.toFixed(2), f => f.puntaje / 10)
+    + bloque('Ranking relativo (posición promedio, menor es mejor)', porPos, f => f.posicion.toFixed(2) + ' · 🥇 ' + f.primeros, f => (n + 1 - f.posicion) / n);
+}
+
+async function cataBorrarVotos() {
+  if (!confirm('¿Borrar TODOS los votos de la cata? No se puede deshacer.')) return;
+  const { error } = await _SB.from('cata_votos').delete().neq('id', '');
+  if (error) { toast('Error al borrar'); return; }
+  toast('Votos borrados');
+  renderCataRes();
+}
+
 (async function init() {
   currentUser=DB.get('current_user')||null;
   subSession=DB.get('sub_session')||null;
+  if (window.location.hash === '#cata') { showCataPage(); return; }
   updateAuthUI();
   updateSubUI();
   await loadAll();
 
   const hash = window.location.hash;
+  if (hash === '#cata-resultados' && currentUser) { openCataResultados(); return; }
   if (hash.startsWith('#invitacion/')) {
     const eventoId = hash.slice('#invitacion/'.length);
     await showInvitacionPage(eventoId);
