@@ -5628,10 +5628,12 @@ async function enviarMateNotif(tipo) {
 // ── CATA DE DULCE DE LECHE ────────────────────────────────────
 const CATA_MUESTRAS = [
   { letra:'A', marca:'Vacalín' },
-  { letra:'B', marca:'La Serenísima' },
-  { letra:'C', marca:'Colonial' },
+  { letra:'B', marca:'San Ignacio' },
+  { letra:'C', marca:'Tregar' },
   { letra:'D', marca:'Milkaut' },
-  { letra:'E', marca:'Sancor' },
+  { letra:'E', marca:'La Serenísima' },
+  { letra:'F', marca:'Ilolay' },
+  { letra:'G', marca:'La Paulina' },
 ];
 let _cata = { paso:'nombre', nombre:'', puntajes:{}, ranking:[] };
 let _cataReveal = false;
@@ -5663,7 +5665,7 @@ function renderCata() {
     el.innerHTML = card(
       '<h3>¿Cómo te llamás?</h3>'
       + '<input type="text" id="cata-nombre" value="' + esc(_cata.nombre) + '" placeholder="Tu nombre" style="width:100%;margin-bottom:1rem">'
-      + '<p style="font-size:13px;color:var(--cr-muted);margin:0 0 1rem">Vas a probar 5 dulces de leche sin saber cuál es cuál. Los puntuás del 1 al 10 y después los ordenás de mejor a peor.</p>'
+      + '<p style="font-size:13px;color:var(--cr-muted);margin:0 0 1rem">Vas a probar ' + CATA_MUESTRAS.length + ' dulces de leche sin saber cuál es cuál. Los puntuás del 1 al 10 y después los ordenás de mejor a peor.</p>'
       + '<button class="btn btn-primary" style="width:100%;justify-content:center" onclick="cataEmpezar()">Empezar 🍮</button>'
     );
     return;
